@@ -2,9 +2,9 @@
 
 **Project:** DevFlow  
 **Document:** Stage 3 Implementation and Learning Plan  
-**Version:** 1.0 — Proposed for approval  
-**Date:** 2026-11-27  
-**Status:** Draft; not yet approved  
+**Version:** 1.1 — Deployment-first revision
+**Date:** 2026-12-03
+**Status:** Deployment-first order approved; detailed implementation decisions pending
 **Starting point:** Stage 2 complete  
 **Source of truth:** Approved Stage 1/2 designs and `STAGE3_TECHNICAL_DESIGN.md`  
 **Development approach:** You write the code; AI is a teacher, reviewer, and hint provider.
@@ -19,16 +19,16 @@ Stage 1 built DevFlow. Stage 2 made it collaborative. **Stage 3 will make it int
 
 | Milestone | Goal | Main outputs | Prerequisite |
 |---|---|---|---|
-| M24 | GitHub integration | Verified GitHub App connection and PR links | Stage 2 baseline |
+| M24 | GitHub integration | Verified GitHub App connection and PR links | D7 / v1.0.0 |
 | M25 | Webhook ingestion | Secure, deduplicated GitHub event updates | M24 |
 | M26 | Background processing | Redis, BullMQ, recoverable workers | M25 |
 | M27 | Performance | Load-test evidence and targeted improvements | M26 |
 | M28 | Advanced analytics | Accurate sprint/task trend reports | M27 |
-| M29 | Docker | Reproducible app/worker/Redis environments | M28 |
-| M30 | CI/CD | Automated verification and controlled deployment | M29 |
-| M31 | Production release | Monitoring, security, backups, documentation, release | M30 |
+| M29 | Docker | D2: app containers; extend for worker/Redis at M26 | D1 |
+| M30 | CI/CD | D6: automated verification and controlled deployment | D5 |
+| M31 | Production release | D4/D5 manual deployment, D7 stable release, final operational improvements | D3; D6 for D7; M28 for final review |
 
-The order is recommended. Use feature branches and keep each milestone small enough to test independently.
+**Execution order:** D0 → D1 → D2 (M29) → D3 → D4 (M31 part 1) → D5 → D6 (M30) → D7 (M31 part 2, v1.0.0) → M24 → M25 → M26 → M27 → M28 → remaining M31. Extend M29/M30 when new services appear; do not repeat completed work. IDs M24–M31 are Stage 3 identifiers; the existing Stage 2 guide also uses M24–M27, so qualify references by stage. Stage 1/2 scope and documentation are unchanged.
 
 ### 1.2 Rules for independent learning
 
@@ -42,28 +42,240 @@ The order is recommended. Use feature branches and keep each milestone small eno
 8. Commit the working change to Git.
 9. Ask AI for an explanation, hint, or review—not an entire replacement feature.
 
-**AI-review prompt template:** “Review my implementation against `docs/stage3/STAGE3_TECHNICAL_DESIGN.md`, this milestone, and existing approved rules. Identify correctness, security, and maintainability issues. Do not implement the feature for me. Give hints and references first.”
+**AI-review prompt template:** “Review my implementation against `docs/STAGE3_TECHNICAL_DESIGN.md`, this milestone, and existing approved rules. Identify correctness, security, and maintainability issues. Do not implement the feature for me. Give hints and references first.”
 
 ---
 
-## 2. Preflight checkpoint — Complete before M24
+## 2. DevFlow v1.0.0 Deployment Track — before M24
 
-This is a **checkpoint**, not a new feature or numbered milestone.
+All checklists are future implementation tasks, not completed work. Follow the companion technical design sections 10–12. First release is a stable Stage 1/2 deployment, not Stage 3 completion. Work locally before spending credits; no real production data in tests.
 
-### Do yourself
+### D0 — Stage 2 Baseline Verification
 
-- [ ] Pull the latest Stage 2 branch and confirm it builds.
-- [ ] Run existing TypeScript, lint, unit, integration, and E2E checks. Record results honestly.
-- [ ] Test login, workspace/project authorization, tasks, sprints, comments, notifications, dependencies, and Socket.IO.
-- [ ] Read the existing backend module structure and find where new integrations should fit.
-- [ ] Review and back up current MongoDB data; use test data for Stage 3 development.
-- [ ] Create a release tag such as `stage2-complete` after validating the commit.
-- [ ] Save environment/tool versions and current deployment notes.
-- [ ] Make a list of already existing infrastructure that can be reused.
+**Objective:** Establish a recoverable, tested Stage 2 baseline.
 
-**Done when:** Stage 2 works as expected and you have a known-good baseline. Known existing problems are documented instead of being confused with Stage 3 regressions.
+**Prerequisites and dependencies:** Clean checkout, Node 24, both lockfiles and isolated transaction-capable MongoDB.
+
+**Technologies and theory to learn:** Git, TypeScript, Vitest, Supertest, Playwright; regression testing, dependency inventory and reproducibility.
+
+**Practical implementation checklist:**
+
+- [ ] Record exact commit, existing tags (including v1.0.0-mvp), Node/npm versions and dependency versions; review README, STAGE2_RELEASE.md and prior evidence.
+- [ ] Review both .env.example files and server entrypoint; identify localhost binding, required .env startup, explicit devflow_db name, SMTP and Socket.IO proxy paths.
+- [ ] Install locked dependencies with npm ci in each app; run backend typecheck/build/test, frontend build/lint, backend test:db and test:e2e with isolated DB and Chromium; record commands and results.
+- [ ] Rehearse registration/login/reset, invitations, RBAC, tasks/boards, sprint, comments, dependencies, filters, dashboard, conflict protection, notifications and two-browser realtime.
+- [ ] Inventory only actual dependencies; record that deadline scan is in API and no current Redis/worker is required; list known deployment blockers and owners.
+- [ ] Record recoverable snapshot/commit and independently verify backup of any existing data; do not move historical tags.
+
+**Security and cost:** No production URI in CI/test; verify no secrets in outputs. No AWS needed.
+
+**Testing procedure:** Repeat from fresh checkout, check health via /api/health, confirm no test touches production; compare prior release evidence to fresh results.
+
+**Expected result and completion criteria:** Baseline report with commit, versions, pass/fail counts, issues and rollback reference. Done when all release-blocking failures have fixes or an explicitly approved resolution.
+
+**Interview questions:** What is regression testing? Why use npm ci? Why does a URI database suffix not isolate this app? Why is a static health endpoint insufficient?
+
+### D1 — Linux Fundamentals
+
+**Objective:** Run and troubleshoot DevFlow backend on Ubuntu before deploying containers.
+
+**Prerequisites and dependencies:** D0; local Ubuntu LTS VM on Mac M2 using ARM64 image.
+
+**Technologies and theory to learn:** Ubuntu, SSH, apt, filesystem, Linux users, process management, TCP/IP, DNS, logs and permissions; privilege separation and services.
+
+**Practical implementation checklist:**
+
+- [ ] Create local VM; identify its IP and architecture; establish key-based SSH and verify fingerprint.
+- [ ] Practice pwd, ls, cd, mkdir, chmod, chown and file ownership; compare normal user and sudo.
+- [ ] Install supported Node 24 and Git; clone baseline, configure protected local .env and isolated MongoDB/SMTP.
+- [ ] Run backend manually, inspect process with ps/top, listening port with ss, health using curl locally and SSH tunnel from Mac.
+- [ ] Practice systemctl/journalctl with a local service and controlled restart; use df/free to inspect resource consumption.
+- [ ] Practice apt security updates, firewall rules and network diagnosis with ip/dig; document errors and fixes.
+
+**Security and cost:** Keep VM private; no public backend/DB ports, passwords or credentials in shell history. Local VM avoids credit burn.
+
+**Testing procedure:** Stop/start process and reboot VM; verify SSH, API health and logs; demonstrate diagnosing a closed port and permission error.
+
+**Expected result and completion criteria:** Linux command notes plus working backend on VM. Done when you can independently connect, start, inspect and troubleshoot the service.
+
+**Interview questions:** What is SSH? What is a process vs service? How do chmod and chown differ? Why are loopback and private IP different?
+
+### D2 — Docker Containerization (M29)
+
+**Objective:** Build reproducible Stage 1/2 containers locally.
+
+**Prerequisites and dependencies:** D1; Node 24 lockfiles, target platform chosen provisionally; Docker Engine/Desktop and Compose.
+
+**Technologies and theory to learn:** Docker images, containers, Dockerfiles, multi-stage layers, volumes, networks, service DNS, health checks and restart policies; ARM64/AMD64.
+
+**Practical implementation checklist:**
+
+- [ ] Study image build/run/inspect/logs/exec and Compose lifecycle; choose Caddy static-server image for React dist and API image.
+- [ ] Plan a configurable internal API bind address (current 127.0.0.1 cannot be reached from separate Caddy container), and start command compatible with runtime env injection; preserve local behavior.
+- [ ] Create multi-stage builds with lockfiles, non-root where practical and .dockerignore; exclude secrets and host node_modules (native argon2).
+- [ ] Define local and production Compose mapping; publish only proxy in production, internal API network, persistent Caddy state; use disposable replica set or isolated Atlas for local testing.
+- [ ] Add liveness/readiness and restart behavior, check native architecture; tag test images by commit and record digest.
+- [ ] Document fresh checkout build/start/stop/logs/test/cleanup; reserve worker/Redis changes for M26.
+
+**Security and cost:** No DB/Redis host public mapping; no real credentials in image layers; audit dependencies and target architecture; local builds avoid AWS usage.
+
+**Testing procedure:** Fresh build/start; test full D0 workflows including deep links, REST, Socket.IO, password reset and restart; inspect images and network from host; check memory.
+
+**Expected result and completion criteria:** Working Compose on Mac/Ubuntu, verified matching target image architecture and documentation. Done when reproducible from clean checkout and persists required state/reconnects after restart.
+
+**Interview questions:** Image vs container? Why multi-stage builds? Why does localhost fail across containers? Volume vs bind mount? What is readiness?
+
+### D3 — AWS Infrastructure Setup
+
+**Objective:** Prepare one secure, credit-covered Ubuntu EC2 host.
+
+**Prerequisites and dependencies:** D2; active Free Plan explicitly verified, region/AMI/instance eligible, credit estimate accepted.
+
+**Technologies and theory to learn:** AWS EC2, VPC, public subnet, internet gateway, routes, security groups, EBS, IAM, DNS and IP addressing; defense in depth and least privilege.
+
+**Practical implementation checklist:**
+
+- [ ] Read AWS Free Plan FAQ; confirm actual remaining credits and expiry; supplied snapshot initial USD 100, June 3 2027, not live verified.
+- [ ] Compare eligible ARM64/AMD64 instance, Ubuntu LTS AMI, region and memory; estimate instance hours, EBS, IPv4, transfer, snapshots and other costs. Check SMTP/Atlas/domain/registry separately.
+- [ ] Set monitoring and reserve/exit triggers (20% remaining or 30 days before expiry); avoid account upgrade and paid-only actions. If uncertain, stop before launch.
+- [ ] Choose simple public subnet with internet gateway and route, no NAT gateway/LB; configure encrypted EBS and SSH key.
+- [ ] Create security group with SSH only administrator IP; initially restrict test access; open 80/443 only when required. Never permit 3000/5173/27017/6379 publicly.
+- [ ] Launch eligible host, verify fingerprint, SSH, OS/CPU/disk/memory, update packages and configure host firewall; record stable address decision and verify cost/eligibility.
+
+**Security and cost:** Use MFA and scoped IAM; protect key; Docker port exposure can bypass UFW. Review AWS Billing daily during setup, weekly after. No automatic upgrade; backup outside AWS before credits/date expire.
+
+**Testing procedure:** Confirm SSH from allowed IP, denied from disallowed source where practical, outbound DNS/TLS and intended ports; verify console shows Free Plan and expected metered usage.
+
+**Expected result and completion criteria:** EC2 inventory, access/network diagram and cost worksheet. Done when secure host is reachable and ongoing credit coverage is verified.
+
+**Interview questions:** What is a VPC? Security group vs firewall? Public vs private subnet? Why can EBS/IP still consume credits after stopping EC2?
+
+### D4 — Manual Cloud Deployment (M31, Part 1)
+
+**Objective:** Deploy the current containers manually to AWS and validate the remote app.
+
+**Prerequisites and dependencies:** D3; target images from D2; isolated production Atlas deployment and SMTP choice.
+
+**Technologies and theory to learn:** Docker Engine on Ubuntu, Compose, Caddy, MongoDB Atlas TLS, runtime config, reverse proxies, HTTP and WebSocket routing.
+
+**Practical implementation checklist:**
+
+- [ ] Install official Docker Engine and Compose plugin; ensure deploy directory and secrets protected; verify version/architecture.
+- [ ] Create dedicated Atlas production database user and IP access list for EC2 stable outbound address; verify transactions and indexes; separate nonproduction DB deployments.
+- [ ] Configure production runtime env (MONGODB_URI, CSRF_SECRET, APP_ORIGINS, PASSWORD_RESET_ORIGIN, SMTP_HOST/PORT/MAIL_FROM and paired credentials); use exact HTTPS origin for production.
+- [ ] Pull verified tagged images; start Compose; proxy /api and /socket.io unchanged; serve built React with SPA fallback.
+- [ ] Before public TLS is ready, use SSH tunnel or restricted isolated test setup with disposable nonproduction credentials; do not expose real auth over HTTP.
+- [ ] Inspect logs and health, test REST and Socket.IO polling/upgrades through proxy; verify internal port not public. Record deployment commands and previous image/config versions.
+
+**Security and cost:** Never expose Atlas wildcard IP or credentials in images; restrict access; verify SMTP TLS/port availability and cost; no Redis until M26.
+
+**Testing procedure:** Test health, deep-link refresh, two-client realtime and restart; verify Atlas connections and firewall; repeat secure authentication after D5.
+
+**Expected result and completion criteria:** Manual remote deployment with documented rollback inventory. Done when app connectivity and proxy routing validated without exposing production credentials.
+
+**Interview questions:** What is a reverse proxy? Why use TLS for Atlas? How do WebSockets differ from HTTP? Why use runtime secrets?
+
+### D5 — HTTPS, Security, and Reliability
+
+**Objective:** Secure and observe the running application; establish recoverability.
+
+**Prerequisites and dependencies:** D4; selected cost-approved DNS hostname, access to DNS, TLS-capable mail provider.
+
+**Technologies and theory to learn:** DNS, HTTPS/TLS, certificates, secure cookies, CSRF, proxy trust, health monitoring, backups, RPO/RTO and incident response.
+
+**Practical implementation checklist:**
+
+- [ ] Point DNS record to selected public address; verify resolution and Caddy certificate issuance, renewal persistence and HTTP redirect.
+- [ ] Set production mode, exact origins and secure session cookies; check trusted proxy hop and correct IP-based rate limits; reject spoofed forwarded headers.
+- [ ] Test login, CSRF rejection, cross-workspace authorization failure, reset email link delivery and Socket.IO auth/reconnect over HTTPS.
+- [ ] Verify readiness checks include DB reachability, liveness remains distinct; configure bounded logs and metrics (CPU, disk, memory, errors, health, Atlas), choose cost-checked alert channel.
+- [ ] Create encrypted consistent backup to off-AWS storage; rehearse restore to separate DB and validate data/indexes, measure duration; document initial RPO 24h/RTO 2h targets or justified alternatives.
+- [ ] Reboot VM and verify restart/cert state; test failed health alert, recover from broken config in isolated staging and rotate secrets safely.
+
+**Security and cost:** 80/443 only public, SSH restricted; no secrets or private content in logs; review Atlas backup limitations and avoid paid backup subscription without approval.
+
+**Testing procedure:** Check valid cert, HTTPS redirect, browser cookie flags, unauthorized API responses, no direct API port, two-client WSS, successful reset mail, restore and alert evidence.
+
+**Expected result and completion criteria:** Secure HTTPS deployment and basic operations runbook. Done when all security and recovery tests pass and no unresolved release blocker remains.
+
+**Interview questions:** What is DNS? TLS vs HTTPS? Why HttpOnly/Secure cookies and CSRF? Liveness vs readiness? RPO vs RTO?
+
+### D6 — CI/CD Pipeline (M30)
+
+**Objective:** Automate repeatable verification and approved deployments.
+
+**Prerequisites and dependencies:** D5, isolated staging/test services and verified secure deployment path.
+
+**Technologies and theory to learn:** GitHub Actions, runners, workflow jobs, artifacts, image registries, least privilege, OIDC/SSH and deployment approvals; CI vs CD and immutable artifacts.
+
+**Practical implementation checklist:**
+
+- [ ] Create PR CI using npm ci, backend typecheck/build/unit/DB tests, frontend build/lint and Playwright E2E; backend lint not currently available, document or add separately.
+- [ ] Use isolated transaction-capable DB and temporary SMTP; no production credentials in PR; add failure-case checks and dependency/image review.
+- [ ] Pin reviewed actions by SHA; minimize GITHUB_TOKEN, separate release secrets and require protected reviewed commit/tag deployment.
+- [ ] Build image once for target architecture; publish versioned artifact/digest to cost-checked registry; verify pull and record digests.
+- [ ] Set explicit approval (GitHub environment if supported or reviewed manual release dispatch). Prefer AWS OIDC for AWS APIs or verified restricted SSH/eligible management path; never widen SSH for dynamic runners.
+- [ ] Deploy same images to isolated staging (local or temporary host), smoke test, verify production deployment procedure without publishing a stable release yet; rehearse failed deployment and previous paired-digest rollback in staging.
+
+**Security and cost:** Check Actions/registry quotas and retention; no paid CI services or persistent duplicate EC2; protect host key and credentials. If secure automated deployment blocked, keep manual gate and resolve before marking D6 complete.
+
+**Testing procedure:** Failing tests block release; untrusted PR cannot obtain secrets; same digest is promoted without rebuilding (production promotion verified at D7); simulate failed smoke and validate rollback/recovery.
+
+**Expected result and completion criteria:** Working CI/CD with run logs, approval evidence and documented rollback. Done when checks are mandatory and approved releases can deploy repeatably without secret leakage.
+
+**Interview questions:** CI vs continuous delivery? What is an immutable artifact? Why pin actions? When use OIDC? How would you roll back?
+
+### D7 — DevFlow v1.0.0 Release (M31, Part 2)
+
+**Objective:** Release the tested Stage 1/2 app as first stable cloud version.
+
+**Prerequisites and dependencies:** D0–D6 gates passed, no release-blocking security or cost concerns.
+
+**Technologies and theory to learn:** Semantic versioning, Git tags, release notes, smoke testing, operational readiness and incident response.
+
+**Practical implementation checklist:**
+
+- [ ] Review actual commit and package versions; run full regression suite against isolated services; verify all Stage 1/2 acceptance scenarios.
+- [ ] Verify deployed HTTPS, API health/readiness, login/reset, boards/sprints, permissions, notifications and two-user Socket.IO; verify monitoring alerts and backup/restore evidence.
+- [ ] Confirm credits, expiry, reserve and off-AWS exit plan; document single-host downtime and known limitations (no GitHub integration/worker/advanced analytics yet).
+- [ ] Confirm v1.0.0 tag is unused locally/remotely; preserve v1.0.0-mvp and historical Stage 2 tags. Approve exact release commit; align app versions during implementation.
+- [ ] Deploy the approved release candidate commit and immutable images through D6, run production smoke and observe metrics; roll back if gate fails. After successful verification, create annotated v1.0.0 tag on that exact commit and associate it with those same image digests.
+- [ ] Publish release notes, operations and rollback instructions, record tag/commit/image digests and actual test evidence.
+
+**Security and cost:** Do not mark production-ready just because page opens; no paid upgrade; preserve backups and do not tag a failed release.
+
+**Testing procedure:** Full CI plus production smoke, restart, restore and previously rehearsed rollback; verify final remote tag maps to approved SHA.
+
+**Expected result and completion criteria:** DevFlow v1.0.0 release record with evidence. Done when release is healthy, secure, recoverable, cost-covered and documented; M24 can begin.
+
+**Interview questions:** What is semantic versioning? Tag vs branch vs image digest? What is a release gate? How do you recover from a bad release?
+
+### D0 verification command reference (run later, from repository root)
+
+| Purpose | Command |
+|---|---|
+| Install dependencies | `npm --prefix backend ci`; `npm --prefix frontend ci` |
+| TypeScript and build | `npm --prefix backend run typecheck`; `npm --prefix backend run build`; `npm --prefix frontend run build` |
+| Frontend lint | `npm --prefix frontend run lint` |
+| Unit tests | `npm --prefix backend test` |
+| Database tests | `npm --prefix backend run test:db` |
+| Browser setup and tests | `npm --prefix backend exec -- playwright install --only-shell chromium`; `npm --prefix backend run test:e2e` |
+
+Before running DB/E2E checks, follow the README and Stage 2 release instructions to configure a disposable transaction-capable MongoDB deployment and separate test credentials. These commands were identified from the repository; they were not run during the documentation revision.
+
+### Learning references
+
+- [Ubuntu Server](https://ubuntu.com/server/docs) — D1/D3 Linux, SSH, services.
+- [Docker Compose](https://docs.docker.com/compose/) and [multi-platform builds](https://docs.docker.com/build/building/multi-platform/) — D2.
+- [AWS Free Plan FAQ](https://aws.amazon.com/free/free-tier-faqs/) and [EC2 eligibility](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) — D3; credits and expiry must be checked before provisioning.
+- [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [Atlas IP access](https://www.mongodb.com/docs/atlas/security/add-ip-address-to-list/) — D4/D5.
+- [GitHub Actions](https://docs.github.com/en/actions) — D6/D7; see technical design for release and security decisions.
 
 ---
+
+## After v1.0.0 — remaining feature milestones
+
+Use the D6 release process for every subsequent 1.x release. Minor versions add compatible functionality, patch versions fix defects; assign versions based on actual shipped changes. Keep feature branches, approved commit, tag, paired image digests and rollback evidence. The historical Stage 2 milestone IDs are unchanged.
 
 # M24 — GitHub Integration
 
@@ -73,7 +285,7 @@ Allow an authorized workspace Owner or assigned Project Manager to connect a Git
 
 ## Prerequisites
 
-- Stage 2 baseline passed.
+- D7 complete: v1.0.0 released with Stage 2 baseline and deployment gates passed.
 - Understand current DevFlow authentication, workspace/project RBAC, and task-detail UI.
 - Read GitHub's current GitHub Apps documentation.
 
@@ -150,6 +362,12 @@ Follow the exact endpoint semantics in the Stage 3 Technical Design; normalize i
 4. Where did you apply the Adapter Pattern?
 5. How do you handle an external API's rate limit or outage?
 
+**Configuration and infrastructure dependencies:** GitHub App development installation, isolated staging and existing API/frontend deployment; no extra cloud service.
+
+**Security and cost:** Use scoped App credentials; keep tokens server-side; check rate limits and costs before enabling external calls.
+
+**Expected result and release verification:** Deploy via M30 only after tests; prove authorized connect/link/disconnect and revocation in staging.
+
 **Done when:** a genuine test installation connects securely to a DevFlow project, tasks can show verified PR links, authorization tests pass, and the feature works without changing Stage 1/2 workflows.
 
 ---
@@ -222,6 +440,12 @@ Receive GitHub events safely and keep already linked pull requests updated witho
 4. Why can webhook events arrive twice or out of order?
 5. Why should the webhook receiver acknowledge quickly?
 
+**Configuration and infrastructure dependencies:** M24 verified connection; existing Caddy HTTPS /api path, dedicated webhook secret and MongoDB durable receipt index.
+
+**Security and cost:** No public new port or broad CSRF bypass; HMAC raw bytes, safe logging and bounded payload retention.
+
+**Expected result and release verification:** Send valid, duplicate, out-of-order and invalid deliveries in test installation; verify durable receipt, prompt acknowledgement and recovery.
+
 **Done when:** verified real GitHub deliveries update linked PR information reliably, duplicates are harmless, and accepted failures can be retried.
 
 ---
@@ -281,6 +505,12 @@ Move slow or retryable work out of HTTP request handlers into recoverable backgr
 4. Why should jobs be idempotent?
 5. What is exponential backoff?
 6. How do you prevent accepted events from being lost between MongoDB and Redis?
+
+**Configuration and infrastructure dependencies:** M25 durable records; extend M29 Compose with Redis/worker and M30 CI/images/health gates; estimate EC2 capacity before rollout.
+
+**Security and cost:** Redis private, authenticated, persistent; no public 6379; check memory/credit cost and stay local if host insufficient.
+
+**Expected result and release verification:** Restart worker and Redis separately; prove queued event recovery and no duplicated notifications; verify existing CRUD remains available.
 
 **Done when:** slow GitHub event processing runs in a worker; temporary failures retry correctly; duplicate jobs are harmless; and acknowledged webhook events can recover after failures.
 
@@ -350,6 +580,12 @@ Use measurements to identify DevFlow bottlenecks and improve the most important 
 5. What is cache invalidation?
 6. What evidence proves an optimization helped?
 
+**Configuration and infrastructure dependencies:** M26 working; isolated realistic dataset and repeatable test tools, recorded target machine.
+
+**Security and cost:** Avoid load-testing production/Atlas free limits or exhausting credits; mask sensitive data.
+
+**Expected result and release verification:** Compare at least three workflows before/after with p50/p95, throughput, errors and environment; document why any optimization was skipped.
+
 **Done when:** a reproducible performance report exists, significant bottlenecks are addressed or explained, and no reliability/security regressions were introduced.
 
 ---
@@ -413,11 +649,19 @@ Add useful project and sprint reports using the existing Stage 2 data.
 4. How do indexes affect aggregation?
 5. Why does missing historical data limit certain metrics?
 
+**Configuration and infrastructure dependencies:** M27 baseline; existing tasks/sprints/activity and approved metric definitions; no new infrastructure by default.
+
+**Security and cost:** Authorize per project, avoid cross-tenant data, consider aggregate query cost and index growth.
+
+**Expected result and release verification:** Compare fixtures to hand-calculated results; test empty, date/time boundaries, permission failures and UI themes.
+
 **Done when:** authorized users can view correct, understandable trend and sprint reports, and every report's calculation is documented and tested.
 
 ---
 
-# M29 — Docker and Reproducible Environments
+# M29 — Docker and Reproducible Environments (D2 + M26 extension)
+
+D2 includes all initial security, costs, expected results and checks; at M26 verify new internal services, health and target memory budget.
 
 ## Objective
 
@@ -425,8 +669,8 @@ Make DevFlow easy to run consistently on different machines and in deployment en
 
 ## Prerequisites
 
-- M24–M28 features tested.
-- Understand how frontend, API, worker, MongoDB, and Redis start today.
+- D1 complete for initial Docker work; M24–M28 are not initial prerequisites. Extend at M26 as worker/Redis become necessary.
+- Understand frontend/API/Atlas startup today; worker and Redis are future services.
 
 ## Learn first
 
@@ -441,14 +685,14 @@ Make DevFlow easy to run consistently on different machines and in deployment en
 ### Part A — Images
 
 - [ ] Create an API Dockerfile with a production build.
-- [ ] Create a worker image/reusable build with a worker start command.
+- [ ] At M26 only: create worker image/reusable build with a worker start command.
 - [ ] Create the frontend build/delivery image or document the static-hosting approach.
 - [ ] Use non-root execution and minimal dependencies where practical.
 - [ ] Add `.dockerignore` and verify secrets are not included in images.
 
 ### Part B — Compose
 
-- [ ] Define local Compose services for frontend/API/worker/Redis and a transaction-capable MongoDB setup or documented managed connection.
+- [ ] Define local Compose services for frontend/API and transaction-capable MongoDB setup or managed connection; add worker/Redis during M26.
 - [ ] Use internal networks, volumes, and health checks.
 - [ ] Keep MongoDB and Redis off the public network.
 - [ ] Supply a safe `.env.example`.
@@ -458,8 +702,8 @@ Make DevFlow easy to run consistently on different machines and in deployment en
 
 - [ ] Start from a fresh checkout following only the README.
 - [ ] Run existing user workflows and Stage 2 realtime updates.
-- [ ] Test one GitHub webhook to worker processing path in a test environment.
-- [ ] Restart API/worker/Redis separately and verify recovery.
+- [ ] At M26, test one GitHub webhook to worker processing path in a test environment.
+- [ ] Restart API/proxy and verify recovery; at M26 repeat for worker/Redis.
 - [ ] Check container logs and resource usage.
 
 ## Interview questions
@@ -471,11 +715,13 @@ Make DevFlow easy to run consistently on different machines and in deployment en
 5. Why use multi-stage builds?
 6. What is the difference between a container being alive and ready?
 
-**Done when:** a new developer can start a complete development/test environment from the repository documentation, and the API/worker/realtime flows work after container restarts.
+**Done when:** a new developer can start a complete development/test environment from the repository documentation, and API/realtime flows work after container restarts (D2); at M26 worker/Redis recovery is also verified.
 
 ---
 
-# M30 — CI/CD With GitHub Actions
+# M30 — CI/CD With GitHub Actions (D6 + later extensions)
+
+D6 includes configuration, tests, cost controls and release gates; extend tests/artifacts for new features without duplicating workflows.
 
 ## Objective
 
@@ -483,7 +729,7 @@ Automate checks on code changes and support safe, repeatable deployment.
 
 ## Prerequisites
 
-- M29 images and environment instructions verified.
+- D5 complete; M29 initial images and environment instructions verified.
 - Unit/integration/E2E test commands working locally.
 
 ## Learn first
@@ -499,8 +745,8 @@ Automate checks on code changes and support safe, repeatable deployment.
 
 - [ ] Add a GitHub Actions workflow for pull requests.
 - [ ] Use dependency lockfiles and reliable install commands.
-- [ ] Run lint, type checks, unit tests, and backend/frontend builds.
-- [ ] Run integration tests with isolated test database/Redis services.
+- [ ] Run frontend lint, type checks, unit tests, and backend/frontend builds; backend lint not yet scripted.
+- [ ] Run integration tests with isolated test database services; add Redis at M26.
 - [ ] Add selected Playwright E2E tests where practical.
 - [ ] Keep test logs/artifacts useful but free from secrets.
 - [ ] Configure branch protection to require passing checks where available.
@@ -517,7 +763,7 @@ Automate checks on code changes and support safe, repeatable deployment.
 
 - [ ] Build a versioned artifact or container image.
 - [ ] Deploy it to staging first.
-- [ ] Run smoke tests: auth, project/task APIs, Socket.IO, GitHub integration, and worker health.
+- [ ] Run smoke tests: auth, project/task APIs, Socket.IO, password reset; add GitHub integration and worker health as they arrive.
 - [ ] Add explicit production approval/branch restrictions.
 - [ ] Deploy only an approved build.
 - [ ] Create a documented rollback procedure to a previous version.
@@ -544,7 +790,9 @@ Automate checks on code changes and support safe, repeatable deployment.
 
 ---
 
-# M31 — Monitoring, Security Review, and Production Release
+# M31 — Monitoring, Security Review, and Production Release (D4/D5, D7, final review)
+
+D4/D5/D7 establish first-release operation; the following integration-, webhook- and worker-specific tasks apply after M24–M26. Final completion requires the full acceptance matrix after M28; reuse existing monitoring, backups and runbooks.
 
 ## Objective
 
@@ -552,8 +800,8 @@ Deploy DevFlow for intended real users and be able to detect, diagnose, and reco
 
 ## Prerequisites
 
-- M30 CI/CD verified in staging.
-- A suitable hosting setup for HTTPS, Node API, WebSockets, worker, Redis, and MongoDB.
+- D3 for manual deployment; D6 for first release; M28 for final Stage 3 checks.
+- AWS EC2, Caddy, Node API, WebSockets and Atlas; worker/Redis only after M26.
 
 ## Learn first
 
@@ -623,15 +871,23 @@ Deploy DevFlow for intended real users and be able to detect, diagnose, and reco
 
 ## 3. Stage 3 progress tracker
 
-- [ ] Preflight checkpoint — Stage 2 baseline verified
+- [ ] D0 — Stage 2 baseline verified
+- [ ] D1 — Linux fundamentals
+- [ ] D2 — M29 initial Docker
+- [ ] D3 — AWS eligibility, cost and EC2 setup
+- [ ] D4 — M31 manual deployment
+- [ ] D5 — HTTPS, security and reliability
+- [ ] D6 — M30 CI/CD
+- [ ] D7 — M31 first stable v1.0.0 release
+- [ ] Begin remaining Stage 3 features only after D7
 - [ ] M24 — GitHub App integration and PR links
 - [ ] M25 — Webhooks and durable event handling
 - [ ] M26 — Redis/BullMQ and worker recovery
 - [ ] M27 — Performance baseline and improvements
 - [ ] M28 — Advanced analytics
-- [ ] M29 — Docker environments
-- [ ] M30 — CI/CD and deployment gates
-- [ ] M31 — Monitoring and production release
+- [ ] M29 — Docker environments (D2 initial; M26 extension)
+- [ ] M30 — CI/CD and deployment gates (D6 initial; later feature checks)
+- [ ] M31 — Final integration operations and Stage 3 acceptance (D4/D5/D7 first release already complete)
 
 ## 4. Definition of done for **every** milestone
 
@@ -697,6 +953,6 @@ These are development/operations records, not new product features. Keep the exi
 
 ## 8. Recommended starting action
 
-**Begin with the Stage 2 preflight checkpoint, then M24.** Do not start installing Redis, Docker, or a monitoring platform before you understand the current repository and the GitHub integration you are about to add.
+**Begin with D0, then D1–D7.** Only after DevFlow v1.0.0 is healthy and documented begin M24. Do not provision AWS before D3 eligibility/cost gate or install Redis until M26.
 
-**Document status:** Draft awaiting approval. The proposed milestones remain within the existing approved Stage 3 scope.
+**Document status:** Deployment-first revision; all tasks remain planned, not executed. The original Stage 3 feature scope and milestone identifiers are preserved.

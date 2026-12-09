@@ -2,9 +2,9 @@
 
 **Project:** DevFlow  
 **Document:** Stage 3 Technical Design Specification  
-**Version:** 1.0 — Proposed for approval  
-**Date:** 2026-11-27  
-**Status:** Draft; not yet approved  
+**Version:** 1.1 — Deployment-first revision
+**Date:** 2026-12-03
+**Status:** Deployment-first order approved; detailed implementation decisions pending
 **Prerequisite:** Stage 1 MVP and Stage 2 collaboration features completed  
 **Scope:** Previously approved Stage 3 features only
 
@@ -22,7 +22,7 @@ DevFlow already has a MERN application with authentication, workspaces, projects
 
 ### 1.1 Starting checkpoint (before changing code)
 
-Because this document is based on the approved plans rather than an audit of the current repository, verify the actual Stage 2 implementation first:
+The repository was inspected on 2026-12-03 (documentation review only). D0 must independently verify the actual Stage 2 implementation before provisioning:
 
 - [ ] Record versions of Node.js, React, Express, Mongoose, MongoDB, and Socket.IO.
 - [ ] Confirm the Stage 2 test suite passes and document existing failures.
@@ -34,9 +34,26 @@ Because this document is based on the approved plans rather than an audit of the
 
 Do not silently assume the repository matches the old planning documents. If it differs, document the difference and propose the smallest safe change.
 
+### 1.2 Release sequence and repository findings
+
+Execute D0–D7 first: baseline → Linux → Docker (M29) → AWS → manual deployment (M31 part 1) → HTTPS/security → CI/CD (M30) → **v1.0.0** (M31 part 2). Then M24 → M25 → M26 → M27 → M28 → remaining M31 improvements. M29/M30 are extended only as new services arrive. Stage 3 completion is distinct from the first stable release.
+
+The inspected source uses Node 24, React/Vite, Express, Mongoose, Socket.IO, Vitest/Supertest and Playwright; package lockfiles exist in both apps. There are no tracked Docker/Compose/workflow files or Redis/BullMQ worker dependencies. The notification deadline scan starts within the API; keep one API replica initially. Stage 2 release evidence reports prior tests, not a fresh test run. The actual Stage 2 guide uses M16–M27; Stage 3 M24–M31 are **stage-qualified identifiers**, not replacements for historical milestones. Existing tag v1.0.0-mvp is historical; proposed v1.1.0-collaboration in Stage 2 release notes remains historical planning, not the new stable release tag. Never move existing tags.
+
+| Actual deployment detail | Planning implication |
+|---|---|
+| backend/src/server.ts listens on 127.0.0.1:3000 | D2 must make bind address configurable for container networking (0.0.0.0 inside API container only); preserve local default. |
+| Production start script requires .env | D2 choose runtime-injected environment with compatible start command or protected mounted env file; never copy secrets into image. |
+| frontend/vite.config.ts proxies /api and /socket.io in development | Production serves built dist via Caddy; proxy both paths unchanged before SPA fallback. No Vite dev server in production. |
+| /api/health returns static status | Liveness only; add dependency-aware readiness during deployment implementation. |
+| NODE_ENV=production enables secure __Host- cookies and HTTPS origins | Use exact public HTTPS APP_ORIGINS and PASSWORD_RESET_ORIGIN; test cookies and proxy/rate limits. |
+| Database name devflow_db selected explicitly | Separate production and nonproduction deployments/credentials; URI database suffix alone does not isolate them. |
+| SMTP_HOST and MAIL_FROM required in production; SMTP credentials paired | Choose TLS-capable SMTP provider supporting 465/587, check AWS outbound rules and cost; prove password recovery. |
+| Native argon2 dependency | Build/test image on target CPU architecture; do not copy Mac node_modules into Linux. |
+
 ## 2. Overall architecture
 
-**Choice:** keep the existing **modular monolith**: one React frontend, one Express API, one MongoDB database. Add a separate Node.js worker process and Redis when M26 begins. GitHub is an external system, not another DevFlow service.
+**Eventual Stage 3 architecture (after v1.0.0):** keep the existing **modular monolith**: one React frontend, one Express API, one MongoDB database. Add a separate Node.js worker process and Redis when M26 begins. GitHub is an external system, not another DevFlow service.
 
 ```mermaid
 flowchart TB
@@ -353,36 +370,77 @@ Define every metric precisely. Example:
 
 ---
 
-## 10. M29 — Docker and environments
+## 10. Deployment-first infrastructure and M29 — Docker
 
-### 10.1 Environments
-
-- **Local:** easy development and testing; MongoDB must support the transactions already used by Stage 1.
-- **CI:** isolated test services; no access to production secrets or data.
-- **Staging:** production-like configuration for final verification.
-- **Production:** HTTPS, real credentials, persistent storage, backups, monitoring.
-
-### 10.2 Container layout
+### 10.1 First-release topology
 
 ```mermaid
-flowchart LR
-  Proxy[HTTPS ingress / reverse proxy] --> Web[React static frontend]
-  Proxy --> API[Express API]
-  API --> DB[(MongoDB Atlas or managed replica set)]
-  API --> Redis[(Redis)]
-  Worker[Node worker] --> Redis
-  Worker --> DB
+flowchart TB
+  U[Users / browser] -->|DNS lookup| DNS[Existing DNS provider]
+  U -->|HTTPS 443 / WSS| C
+  subgraph AWS[AWS VPC / public subnet]
+    subgraph EC2[EC2 Ubuntu LTS]
+      C[Caddy / container] -->|Static files / SPA| F[React dist]
+      C -->|/api and /socket.io| A[Express + Socket.IO]
+      A -. M26 only .-> R[(Redis)]
+      R -. M26 only .-> W[Worker]
+    end
+  end
+  A -->|TLS / authenticated driver| M[(MongoDB Atlas)]
+  W -. Future TLS .-> M
+  A -->|TLS SMTP| MAIL[Mail provider]
+  G[GitHub repository] --> CI[GitHub Actions CI / approved CD]
+  CI -->|Versioned images| REG[Container registry]
+  REG -->|Pull approved digest| EC2
+  CI -->|Authorized deploy| EC2
 ```
 
-Create Dockerfiles for the frontend delivery approach, API, and worker. Use multi-stage builds and non-root users when supported. Create Docker Compose definitions for local development with persistent volume(s) where needed, internal networks, and health checks. If using a managed MongoDB service in staging/production, do not also launch an unnecessary database container there.
+DNS resolves the selected hostname to the public endpoint. Caddy terminates TLS, serves React assets including SPA deep links, and forwards REST requests under /api (including /api/v1 and /api/health) and Socket.IO polling/upgrades under /socket.io to the internal API without stripping prefixes. Browser uses the same origin and secure cookies; Socket.IO upgrades to WSS and reconnects after interruption. Express enforces existing auth, CSRF and RBAC, then accesses Atlas over TLS. Only Caddy publishes ports; API, Redis and worker remain internal. GitHub Actions builds and tests code; the GitHub App integration is a later and independent feature.
 
-### 10.3 Configuration and secrets
+Single EC2 is intentionally not highly available: VM failure, reboot or expiration can cause downtime. No Kubernetes, microservices, NAT gateway, paid load balancer or other unnecessary services. Redis/worker absent in v1.0.0; M26 extends the same Compose design.
 
-- Document `.env.example` without real credentials.
-- Inject credentials through secure environment/secret facilities; never bake them into images.
-- Do not expose MongoDB or Redis ports to the public internet.
-- Keep separate secrets and database names for local, CI, staging, and production.
-- Test clean startup, shutdown, recreation, and recovery after a service restart.
+### 10.2 Linux server design (D1/D3)
+
+| Topic | Practical DevFlow use |
+|---|---|
+| SSH | Key pair, verify host fingerprint, use unprivileged Ubuntu user; protect private key, disable password/root login after validating alternative access. |
+| Files and permissions | Learn pwd, ls, cd, mkdir, cp, mv, chmod, chown; deployment under /opt/devflow, restricted environment files, persistent Caddy data. |
+| Processes and services | ps, top, systemctl, journalctl; investigate API/Docker startup and reboot behavior. Docker group membership is root-equivalent; restrict it. |
+| Package management | apt update/upgrade and supported security updates; confirm Ubuntu LTS architecture and patch/reboot schedule. |
+| Networking | ip, ss, curl, dig; understand loopback, TCP, DNS, routing, private/public IP and TLS. |
+| Firewall | Security group plus host firewall; verify actual Docker-published ports because Docker networking can bypass ordinary UFW policy. |
+| Resource monitoring | df -h, du, free -h, top, docker stats; rotate logs, inspect disk, memory, CPU and restart counts. |
+| Configuration | Environment values injected at runtime; use restricted files, never shell history or logs for secrets. |
+
+Use a local Ubuntu VM on the Mac M2 for D1, before using AWS credits. Run backend with isolated MongoDB test data and local SMTP; practice service troubleshooting. Do not use production data for learning.
+
+### 10.3 Docker design
+
+- Build versioned API image using multi-stage Node 24 builds, lockfiles and production dependencies; build React with Vite and copy dist to Caddy image (or equivalent documented static delivery). Use non-root where practical; restrict file permissions and capabilities. No development server or source bind mounts in production.
+- Compose hosts Caddy and API on a private network. Only Caddy maps 80/443; local development may publish loopback ports. Bind API on container interface, not host public port. Compose service DNS replaces localhost between containers.
+- Use separate local/production Compose configurations; local permits rapid reload and a transaction-capable replica set or isolated Atlas. CI uses disposable services; staging is local or temporary isolated host, not a permanently paid duplicate machine.
+- Keep Caddy certificate/state/config volumes across recreation; MongoDB Atlas holds application data externally. M26 adds Redis persistence and queue-safe settings and worker start command; no unnecessary database container in production.
+- Add .dockerignore excluding .env, node_modules, test outputs and Git metadata. Pin supported base versions; tag images with release + commit and record immutable digest. Test clean build, startup, restart, health, shutdown and rollback.
+- A container running is not necessarily ready. Probe /api/health for liveness, add readiness for DB connectivity; Compose startup ordering is not continuous health enforcement. Use suitable restart policy and validate reboot recovery; alert on crash loops.
+- Mac M2 is ARM64; choose target EC2 ARM64 (Graviton) or AMD64 (x86) after cost/compatibility verification. Build with matching platform or Buildx multi-platform images, test native argon2 and browser/runtime artifacts on target architecture. Do not assume emulated performance equals native.
+
+### 10.4 AWS compute, networking and cost (D3)
+
+Account snapshot supplied on 2026-12-03: active AWS Free Plan, initial USD 100 credit, displayed expiration 2027-06-03; additional learning credits may be available. Not independently checked against account console. Verify actual balance, date, instance/AMI/region eligibility and service restrictions before any provisioning. Credits cover eligible metered usage; they are not perpetual zero-cost resources. Free Plan ends at the earlier of credit exhaustion or six months; AWS documents suspension and a 90-day paid-upgrade recovery window, followed by deletion. Export before expiry; do not rely on recovery or upgrade. Do not enroll in paid services or actions that automatically upgrade the account.
+
+- Compare available Ubuntu LTS eligible instances, e.g. t3/t4g variants if offered in selected region; measure memory (including builds), CPU burst credits, disk and networking. Pick smallest tested adequate instance; build images in CI rather than on tiny VM. Choose a region with acceptable Sri Lanka latency, Atlas proximity and credit-covered availability.
+- Use existing/default or simple dedicated VPC, one public subnet, internet gateway and route to internet; instance needs outbound Atlas/SMTP/registry access. Understand subnet CIDR, private address and public IPv4. No NAT gateway. Confirm public IP stability across stop/start; a reserved address may incur costs even idle. Update DNS and Atlas allowlist if IP changes.
+- Security group ingress: TCP 22 only administrator's current IP (or a verified eligible secure alternative), TCP 80 for redirect/cert validation and TCP 443 for HTTPS. Keep 3000, 5173, 27017 and 6379 closed. During D4 restrict access to tester/tunnel; never use plaintext real credentials. Restrict outbound where practical without breaking DNS, TLS, Atlas, SMTP and updates.
+- Use encrypted EBS root volume, smallest adequate capacity and documented deletion behavior; review snapshots and retention. Use IAM least privilege, MFA, no root access keys; separate human and CI identity. Avoid broad administrator permissions for deployment.
+- Use existing DNS/domain or cost-checked subdomain; DNS A record points to stable public endpoint. Verify resolution, certificate issuance/renewal, 80→443 redirects. Do not buy a domain without approval.
+- Before launch estimate monthly credit burn = instance hourly rate × running hours + EBS GB-month/snapshots + public IPv4 hours + data transfer + any monitoring/registry/DNS charges. Check regional pricing, burst-credit mode and taxes/eligibility; no assumption that instance, disk or IP is free. Check Atlas, SMTP, registry and domain costs separately (AWS credits need not cover them).
+- Check Billing credits/Free Plan dashboard and eligible alerts daily during setup and weekly thereafter. Set a conservative reserve and shutdown/export trigger (e.g. 20% remaining or 30 days before expiry, whichever comes first); do not rely on budgets to stop consumption automatically. Check all regions, stop unused compute (storage/IP may still consume credits), delete unneeded instances/volumes/snapshots/IPs after verified backups. Maintain encrypted off-AWS copies of configuration, data and release metadata. If safe credit coverage cannot be confirmed, pause AWS and continue locally; no paid upgrade.
+
+### 10.5 MongoDB Atlas and recovery
+
+Use Atlas transaction-capable replica set, verify actual free-tier limits, capacity and features. Separate production and development deployments because app explicitly selects devflow_db; test runtime uses devflow_test, never production credentials. Create dedicated least-privilege database user scoped to production DB including required index initialization; separate backup and test users. Store TLS SRV URI as secret, use driver certificate verification, no public wildcard IP access; allow only EC2 stable outbound address and approved temporary maintenance IPs. Reconcile DNS/allowlist on address change.
+
+Test startup, index creation, transactions, timeouts and recovery after a temporary network outage; do not blindly retry non-idempotent writes. Use encrypted, off-AWS logical backups via supported MongoDB tools, quiesce writes for consistent snapshot when oplog/managed snapshots unavailable. Atlas free tier may not include managed backups; optional backup offerings may cost money. Verify restore into a separate transaction-capable deployment, validate users/tasks/sprints/indexes and record restore duration, target RPO/RTO (initial daily backup, target 24h data loss and 2h recovery, verify feasibility). Keep limited retention, protect credentials, remove test copies safely. Never restore over live data without explicit approval and rollback plan.
 
 ---
 
@@ -393,7 +451,7 @@ Create Dockerfiles for the frontend delivery approach, API, and worker. Use mult
 On each pull request, run independent checks where possible:
 
 1. Install dependencies from a locked dependency file.
-2. Lint and format check.
+2. Frontend lint and applicable format checks; backend has no lint script today, document or add one separately when needed.
 3. TypeScript type checks.
 4. Unit tests.
 5. Integration tests using isolated test services.
@@ -409,17 +467,25 @@ For an approved branch or release tag:
 
 1. Reuse the tested build artifact or produce a versioned image.
 2. Deploy to staging.
-3. Run health checks and smoke tests, including login, task management, Socket.IO, and integration health.
+3. Run health checks and smoke tests, including login, password reset, task management and Socket.IO; add GitHub/worker health after M24–M26.
 4. Require an explicit production approval gate where available.
 5. Deploy the versioned artifact to production.
 6. Verify post-deploy health, metrics, and error rate.
 7. Roll back to the previous known-good image/release when necessary.
 
-Cloud provider selection remains an implementation decision. The selected hosting must support the existing real-time connections, always-on worker needs, secure secrets, and a supported MongoDB topology.
+AWS EC2 is selected. Build once, publish to a cost-checked registry (e.g. GHCR subject to quota), deploy the same immutable digests from reviewed release tag. Separate untrusted PR CI from release CD; no production secrets in PR jobs. Prefer GitHub environment approval if available; otherwise explicit manually authorized release job restricted to reviewed tag/commit. Use narrowly scoped registry credentials and a dedicated deploy identity; AWS OIDC if AWS API access is needed, otherwise restricted SSH with verified host key or eligible secure remote management. Do not open SSH to the world for dynamic runner IPs; choose a verified secure path or manual approved deployment until it exists. Store production secrets on server with restrictive permissions; never upload env files as artifacts. Use isolated staging rehearsal and record smoke results. If health fails, stop rollout, restore previous paired frontend/API digests and config; use compatible data changes or rehearsed restore with write freeze and reconciliation.
+
+Actual commands: npm ci under each app; backend typecheck, build, test, test:db; frontend build (includes TypeScript), lint; backend test:e2e using Playwright Chromium. Test against isolated MongoDB replica set and temporary SMTP; Redis only after M26. Track CI quotas and artifact retention. No paid CI service required.
+
+### 11.3 Release lifecycle
+
+Use feature branches and reviewed PRs to main. Record commit, lockfile versions, image digests and configuration revision. First stable cloud release is v1.0.0 (Stage 1 + 2), subject to D7 gates; existing historical tags remain untouched. Verify tag availability locally and remotely; deploy the reviewed candidate SHA and record its immutable digests, then create the annotated stable tag on that exact SHA only after successful production verification. Never rebuild different artifacts for the stable tag. Align app package versions at actual release time, not in this documentation update. Future compatible features use 1.x minor increments and fixes use patch increments (e.g. v1.1.0 GitHub integration, only if actually shipped); breaking contracts require major version review. Build/test → staging → approval → deploy paired images → smoke/monitor → stable tag and release notes on success, or rollback on failure. Record known limitations, test evidence and restore/rollback runbook. Never silently retag an existing release.
 
 ---
 
 ## 12. M31 — Monitoring, operations, and security
+
+M31 part 1 (D4–D5) establishes deployment, security and basic observation; part 2 (D7) verifies release; remaining integration/queue monitoring and Stage 3 acceptance follow M28. Monitor current services only until new ones exist.
 
 ### 12.1 Observability
 
@@ -433,6 +499,8 @@ Implement:
 
 **Never log:** passwords, session cookies, CSRF values, GitHub App private keys/tokens, raw reset links, or complete private payloads.
 
+Start with Caddy and Docker logs (bounded rotation), API latency/error rate and safe correlation IDs, EC2 CPU/status metrics, host memory/disk, Atlas dashboard and external HTTPS probe if free/eligible. Set practical thresholds (e.g. disk >80%, persistent health failures), send alerts to operator via a verified cost-checked channel; rehearse alert and recovery. No paid log ingestion by default. Document severity, owner, response and evidence; redact personal content.
+
 ### 12.2 Security review
 
 Verify:
@@ -445,7 +513,15 @@ Verify:
 - Container dependencies and CI actions are reviewed and kept current.
 - Backups and at least one restore rehearsal are documented.
 
-### 12.3 Production release checklist
+Caddy proxy must preserve paths and WebSocket upgrade behavior; verify Express trust-proxy configuration limited to the actual trusted hop so rate limiting uses correct client IP without trusting spoofed forwarded headers. Require secure HttpOnly session cookie, same-site policy and CSRF checks; verify Origin restrictions and cross-workspace denial. Check TLS renewal, SMTP TLS and password reset, no secrets in images, no direct API reachability. Update OS/images on a tested schedule. Rotate secrets with documented session impact.
+
+### 12.3 First release checklist (D7)
+
+- [ ] Full Stage 1/2 tests pass; HTTPS login/reset, CSRF, workspace permissions, Kanban/sprints/comments/notifications and two-client realtime verified.
+- [ ] Health, logs, alerts, encrypted backup and isolated restore, restart and rollback verified.
+- [ ] Cost reserve, expiration and exit plan confirmed; versioned images and v1.0.0 tag/release notes ready.
+
+### 12.4 Final Stage 3 release checklist (after M28)
 
 - [ ] CI and smoke tests pass.
 - [ ] Project and task workflows still pass.
@@ -510,7 +586,7 @@ These do **not** change the approved Stage 3 product scope:
 
 1. Actual Stage 2 architecture and naming after repository audit.
 2. GitHub App setup/authorization callback details and minimum permissions, based on current GitHub APIs.
-3. Hosting provider and whether MongoDB/Redis are managed or self-hosted.
+3. AWS region, eligible instance/architecture, DNS hostname and stable public address, SMTP provider, secure CI deploy path, Atlas tier/backup capacity; Redis service only at M26.
 4. Performance test dataset, hardware, and measurable service objectives.
 5. Monitoring provider (or self-hosted approach) and data retention policies.
 6. A precise policy for how historical PR links appear after a repository disconnect.
@@ -519,7 +595,21 @@ Record choices in short Architecture Decision Records (ADRs), with reasons and a
 
 ---
 
-## 16. Official technical references (verified November 2026)
+## 16. Official technical references
+
+Deployment references (review live eligibility/quotas at implementation):
+- AWS Free Plan: https://aws.amazon.com/free/free-tier-faqs/
+- EC2 eligibility: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html
+- Billing: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html
+- Ubuntu server: https://ubuntu.com/server/docs
+- Caddy HTTPS: https://caddyserver.com/docs/automatic-https
+- Caddy proxy: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy
+- Atlas IP access: https://www.mongodb.com/docs/atlas/security/add-ip-address-to-list/
+- Atlas limits: https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/
+- Docker multi-platform: https://docs.docker.com/build/building/multi-platform/
+- GitHub Actions: https://docs.github.com/en/actions
+
+Existing feature references:
 
 - GitHub Apps and installation authentication: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation
 - GitHub App permissions: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app
@@ -533,4 +623,4 @@ Record choices in short Architecture Decision Records (ADRs), with reasons and a
 
 ---
 
-**Document status:** Draft awaiting user approval. Stage 3 implementation should follow this design only after confirming it against the actual Stage 2 repository.
+**Document status:** Deployment-first revision; implementation and provisioning remain separate future tasks. See the companion milestone plan for gates and learning tasks.
