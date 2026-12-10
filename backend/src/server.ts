@@ -23,12 +23,14 @@ const config = (() => {
   }
 })()
 
-const connection = await connectDatabase(uri, 'devflow_db')
+const databaseName = process.env.MONGODB_DB_NAME?.trim() || 'devflow_db'
+
+const connection = await connectDatabase(uri, databaseName)
   .catch(() => {
     console.error('Could not connect to MongoDB. Check MONGODB_URI and your Atlas access settings.')
     process.exit(1)
   })
-console.log('Connected to MongoDB (devflow_db).')
+console.log(`Connected to MongoDB (${databaseName}).`)
 
 const live = createRealtime(config.auth)
 let deadlineScan: DeadlineScan | undefined
